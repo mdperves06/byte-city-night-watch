@@ -10,6 +10,7 @@ import json
 import os
 import time
 import urllib.request
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
@@ -18,7 +19,16 @@ from .compiler import compile_ruleset
 from .engine import Session, MONEY
 from .validate import check_missing, check_invalid
 
-app = FastAPI(title="Night Watch")
+
+@asynccontextmanager
+async def lifespan(_app):
+    task = start_keep_awake()
+    yield
+    if task:
+        task.cancel()
+
+
+app = FastAPI(title="Night Watch", lifespan=lifespan)
 
 BURST_CAP = 3.0  # max wait for a missing seq, well inside the 8 s timeout and the 4 s late-copy margin
 
@@ -129,12 +139,11 @@ class Night:
 nights: dict[str, Night] = {}
 
 
-@app.on_event("startup")
-async def keep_awake():
+def start_keep_awake():
     """On hosts that sleep when idle (Render free tier), ping our own public URL every 10 min."""
     url = os.environ.get("KEEPALIVE_URL") or os.environ.get("RENDER_EXTERNAL_URL")
     if not url:
-        return
+        return None
 
     async def loop():
         while True:
@@ -144,7 +153,7 @@ async def keep_awake():
             except Exception as exc:
                 print(f"keep-alive ping failed: {exc!r}", flush=True)
 
-    asyncio.get_running_loop().create_task(loop())
+    return asyncio.get_running_loop().create_task(loop())
 
 
 @app.get("/health")
