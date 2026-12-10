@@ -44,6 +44,20 @@ event kinds, key, window, filter and whether the current event counts. A phrase 
 **Multiple matched rules.** Final decision is the strictest matched (DECLINE > HOLD > APPROVE); `reason_codes`
 are the matched rules' reasons in evaluation order (deduplicated, `NONE` dropped when another reason exists).
 
+## Specification coverage
+
+| Area (spec section) | Behaviour | Proven by |
+|---|---|---|
+| API (PS §5, §8) | `/health`; one JSON body per event; non-money events get the plain ACK | `replay_night0.py` |
+| Validation (PS §8.4) | 400 codes in order; strict types (bool ≠ int, positive int amount, `+06:00` timestamps, enums, `first_seen` key required); a 400 changes nothing and does not take its seq | `test_validation_codes`, `test_wrong_shapes_are_400_not_500` |
+| Ordering (PS §6, §6.2) | seq order per night; early events buffered; gap given up after `gap_timeout_ms` (waits while a burst is still arriving, capped at 3 s); late copy → `409 STALE_SEQ`; every answer within 8 s | `test_gap_timeout_and_stale`, Night 0 ooo wave |
+| Idempotency (PS §6) | duplicate → exactly the first response (also after a rules change, also a stored 422); different payload → `409 PAYLOAD_MISMATCH` | `test_duplicates_mismatch_and_rules_change` |
+| Rule language (RL §1.1–1.4) | priority then id order; disabled rules skipped; stop only when matched; empty all/any; missing/null/type mismatch → false except `is_missing`; strict `eq`/`in`; NFC + lower-case `contains_any` | `test_engine_semantics.py`, `test_operators_strict` |
+| Compiler (RL §1.7, §2) | every keyword of the table, every condition shape, enum plain words, typed values, undefined windows/keys → missing | `test_compiler_phrasings.py` (≈60 phrasings) |
+| Facts (PS §8.2, RL §1.5–1.6) | every built-in fact and feature read by an enabled rule, `null` when missing; no `event.*`; windows `[t−W, t]`; current event only where the table says so; history includes events before a RULES_UPDATE | `test_engine_semantics.py` |
+| Bank (PS §10) | pipeline steps 1–7; HOLD reserves; capacity per Dhaka clock hour; FREEZE; INTERNAL credit; verdicts release/capture; FRAUD marks payee | `test_engine_semantics.py`, `test_hold_capacity_freeze_internal_and_verdicts` |
+| Concurrency & isolation (PS §12) | per-night lock, nights in parallel; 30 simultaneous same-account withdrawals never overdraw | `test_concurrent_withdrawals_no_overdraft`, `test_parallel_sessions_isolated` |
+
 ## Run locally
 
 ```bash
