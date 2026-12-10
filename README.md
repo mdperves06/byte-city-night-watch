@@ -1,0 +1,70 @@
+# Night Watch — Byte City Bank real-time rule engine
+
+BYTE CITY AI Hackathon · RUET CSE Fest 2K27 · Mission 01 (online preliminary).
+
+An HTTP service that receives every event of a simulated banking night, puts the night back in order,
+keeps balances/holds/freezes, compiles the risk desk's spoken-English rules into exact rules, and returns
+one decision per event.
+
+## API
+
+| Method | Path      | Purpose |
+|--------|-----------|---------|
+| GET    | `/health` | `{"status":"ok"}` |
+| POST   | `/decide` | one event in, one decision out (Problem Statement §7–§8) |
+
+Errors: `400` `MALFORMED_JSON` / `MISSING_FIELD` / `INVALID_FIELD` / `UNKNOWN_TYPE` / `UNKNOWN_SESSION` /
+`UNKNOWN_ACCOUNT`, `409` `PAYLOAD_MISMATCH` / `STALE_SEQ`, `422` `COMPILATION_FAILED`.
+
+## Tech stack
+
+- Python 3.11, FastAPI, Uvicorn (single worker, in-memory state per `session_id`)
+- No database: each night is small and lives in memory for the evaluation window
+
+## How it works
+
+| Module | Responsibility |
+|---|---|
+| `nightwatch/app.py` | HTTP, per-session `asyncio.Lock`, seq ordering, gap timeout (`config.gap_timeout_ms`), give-up → `STALE_SEQ`, idempotent replay of stored responses (payload compared without `received_at`) |
+| `nightwatch/validate.py` | Request validation in the order of §8.4; strict JSON types (booleans are not integers) |
+| `nightwatch/compiler.py` | Deterministic English → rule compiler following Rule Language §1.7 and the §2 keyword table |
+| `nightwatch/engine.py` | Decision pipeline §10.2, holds and analyst capacity, verdicts, freeze, INTERNAL credits, every built-in fact and feature of the keyword table, strict operators |
+
+**Ordering.** Events are processed strictly in `seq` order under the session lock. An early event is buffered;
+if the missing seq does not arrive within the gap timeout it is given up and the night moves on. A late copy of
+a given-up seq gets `409 STALE_SEQ`. A duplicate gets the stored response byte for byte, even after a rules change.
+
+**Rule compiler.** Each rule text is split into outcome (decision, reason, freeze, stop) and condition. Quoted
+values, parentheses, event-kind lists and value lists are masked; the condition is tokenized into clauses and
+connectors (`both…and`, `either…or`, `all of these:`, `any one of these:`, `N things:`, `it is not the case that`)
+and parsed into `all` / `any` / `not`. Every clause is matched to exactly one keyword by its meaning — measure,
+event kinds, key, window, filter and whether the current event counts. A phrase that matches no keyword exactly
+(e.g. a window the table does not define, a risk score) compiles to an undefined fact, which reads as missing.
+
+**Multiple matched rules.** Final decision is the strictest matched (DECLINE > HOLD > APPROVE); `reason_codes`
+are the matched rules' reasons in evaluation order (deduplicated, `NONE` dropped when another reason exists).
+
+## Run locally
+
+```bash
+pip install -r requirements.txt
+uvicorn nightwatch.app:app --host 0.0.0.0 --port 8000 --workers 1
+```
+
+## Tests
+
+```bash
+pip install httpx pytest anyio
+python -m pytest -q tests/                       # unit + HTTP tests
+python tests/replay_night0.py http://127.0.0.1:8000   # replays Night 0, diffs every field
+```
+
+## Deploy
+
+Docker (any host): `docker build -t night-watch . && docker run -p 8000:8000 night-watch`.
+Render: "New → Blueprint" on this repo uses `render.yaml`. Always run **one** worker: state is in memory.
+
+## AI tools used
+
+- **Claude (Anthropic) via Claude Code** — AI coding assistant used to help write and test this code.
+- Rule compilation at runtime is deterministic (no external API calls), so decisions are reproducible and fast.

@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+docs/*.pdf
+docs/*.txt
+prompts/
+*.log
+CLAUDE.md
+.claude/
+.pytest_cache/
