@@ -235,3 +235,15 @@ async def test_parallel_sessions_isolated():
         await asyncio.gather(*[post(c, start(x, ruleset())) for x in sids])
         res = await asyncio.gather(*[post(c, transfer(x, 2, 1, 1000 * (i + 1))) for i, x in enumerate(sids)])
         assert [b["balance_after"] for _, b in res] == [100000 - 1000 * (i + 1) for i in range(6)]
+
+
+@pytest.mark.anyio
+async def test_wrong_shapes_are_400_not_500():
+    s = sid()
+    async with client() as c:
+        await post(c, start(s, ruleset()))
+        for bad in (transfer(s, 2, 1, 10, rail={}), transfer(s, 2, 1, 10, rail=[1]), transfer(s, 2, 1, 10, customer="C-1"),
+                    transfer(s, 2, 1, 10, counterparty=[]), transfer(s, 2, 1, 1.0), transfer(s, 2, 1, 10, memo=5)):
+            st, b = await post(c, bad)
+            assert st == 400, (bad, b)
+        assert (await post(c, {"session_id": s, "seq": 2, "type": {"x": 1}, "ts": ts(1), "received_at": ts(1)}))[0] == 400

@@ -161,7 +161,10 @@ async def decide(request: Request):
         return jresp(400, {"error": "MALFORMED_JSON"})
     if not isinstance(ev, dict):
         return jresp(400, {"error": "MALFORMED_JSON"})
-    err = check_missing(ev) or check_invalid(ev)
+    try:
+        err = check_missing(ev) or check_invalid(ev)
+    except (TypeError, KeyError, AttributeError, ValueError):
+        err = "INVALID_FIELD"  # e.g. an object or array where a scalar belongs
     if err:
         return jresp(400, {"error": err})
 
