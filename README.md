@@ -64,6 +64,12 @@ python tests/replay_night0.py http://127.0.0.1:8000   # replays Night 0, diffs e
 Docker (any host): `docker build -t night-watch . && docker run -p 8000:8000 night-watch`.
 Render: "New → Blueprint" on this repo uses `render.yaml`. Always run **one** worker: state is in memory.
 
+## Credits
+
+- [FastAPI](https://fastapi.tiangolo.com/) (MIT) and [Uvicorn](https://www.uvicorn.org/) (BSD) — web framework and server
+- [pytest](https://pytest.org/), [HTTPX](https://www.python-httpx.org/), [AnyIO](https://anyio.readthedocs.io/) — testing only
+- `docs/Night_Watch_Night_0.json` — official Night 0 companion file from the organisers, used as a regression fixture
+
 ## AI tools used
 
 - **Claude (Anthropic) via Claude Code** — AI coding assistant used to help write and test this code.
