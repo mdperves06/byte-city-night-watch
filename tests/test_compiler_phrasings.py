@@ -125,3 +125,26 @@ def test_phrasing(text, exp):
     assert norm(r["when"]) == norm(when)
     assert r["then"] == {"decision": dec, "reason": reason, "freeze": freeze}
     assert r["stop"] is stop
+
+
+NESTED = [
+    ("If all of these are met: the amount is at least 1000, any one of these is true: the merchant category is \"CRYPTO\", the merchant country is none of these: \"BD\", or the card payment is made online, and the amount is less than 50000, hold it as card testing and keep checking the rest.",
+     {"all": [L("event.amount", "gte", 1000), {"any": [L("event.merchant.category", "eq", "CRYPTO"), L("event.merchant.country", "not_in", ["BD"]), L("event.entry_mode", "eq", "ONLINE")]}, L("event.amount", "lt", 50000)]}),
+    ("Approve it with no fraud reason. This applies when any one of an empty list of conditions is met, which is never true. Keep checking the rest.", {"any": []}),
+    ("If all of an empty list of conditions are met, which is always true, approve it with no fraud reason and keep checking the rest.", {"all": []}),
+    ("Hold it as mule activity and keep checking the rest if the number of different MFS agents that paid out MFS cash-outs for the same account in the 90 minutes before this one, this cash-out included, is 3 or more.",
+     L("f.agents_90m", "gte", 3)),
+    ("If the event type is one of SIM swap, password reset, approve it with no fraud reason and keep checking the rest.",
+     L("event.type", "in", ["SIM_SWAP", "PASSWORD_RESET"])),
+    ("If two things are true: either the amount is 100 or less or the merchant category is \"GAMING\", and the same card made 3 or more card payments in the 10 minutes before this one, decline it as card testing and keep checking the rest.",
+     {"all": [{"any": [L("event.amount", "lte", 100), L("event.merchant.category", "eq", "GAMING")]}, L("f.card_count_10m", "gte", 3)]}),
+    ("If three things are true: the amount is 10000 or more, either the transfer is sent by RTGS or the transfer is sent by NPSB, and it is not the case that the customer is a student, hold it as mule activity and keep checking the rest.",
+     {"all": [L("event.amount", "gte", 10000), {"any": [L("event.rail", "eq", "RTGS"), L("event.rail", "eq", "NPSB")]}, {"not": L("event.customer.segment", "eq", "STUDENT")}]}),
+    ("If the customer has failed to log in 2 or more times in the 50 minutes before this event, hold it as an account takeover and keep checking the rest.",
+     L("UNDEFINED", "gte", 2)),
+]
+
+
+@pytest.mark.parametrize("text,when", NESTED)
+def test_nested(text, when):
+    assert norm(compile_rule(text)["when"]) == norm(when)

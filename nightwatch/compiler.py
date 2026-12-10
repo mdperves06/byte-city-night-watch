@@ -160,18 +160,18 @@ def premask(cond: str, mk: Masker) -> str:
     s = re.sub(r"\btrue\s+or\s+false\b", "TRUE_OR_FALSE", s, flags=re.I)
     # parentheses
     s = mk.protect(s, r"\([^()]*\)")
-    # value lists after list operators
-    s = mk.protect(s, rf"(?:contains\s+any\s+of\s+these(?:\s+words)?,?\s*(?:ignoring\s+case)?\s*:?\s*|\b(?:is\s+|are\s+)?(?:none|one)\s+of\s+(?:these|the\s+following)?\s*(?:values|words)?\s*:?\s*){LIST_RUN}")
     # runs of event kinds
     s = mk.protect(s, EV_RUN.pattern)
+    # value lists after list operators
+    s = mk.protect(s, rf"(?:contains\s+any\s+of\s+these(?:\s+words)?,?\s*(?:ignoring\s+case)?\s*:?\s*|\b(?:is\s+|are\s+)?(?:none|one)\s+of\s+(?:these|the\s+following)?\s*(?:values|words)?\s*:?\s*){LIST_RUN}")
     return s
 
 
 # =============================================================== structure
 CONNECT = re.compile(
     r"(?P<not>\bit\s+is\s+not\s+the\s+case\s+that\b|\bit'?s\s+not\s+the\s+case\s+that\b|\bit\s+isn'?t\s+the\s+case\s+that\b)"
-    r"|(?P<emptyall>\ball\s+of\s+an\s+empty\s+list\s+of\s+conditions[^,;.]*?(?:,\s*which\s+is\s+always\s+true)?)"
-    r"|(?P<emptyany>\b(?:any|at\s+least)\s+(?:one\s+)?of\s+an\s+empty\s+list\s+of\s+conditions[^,;.]*?(?:,\s*which\s+is\s+never\s+true)?)"
+    r"|(?P<emptyall>\ball\s+of\s+an\s+empty\s+list\s+of\s+conditions(?:[^.;]*?which\s+is\s+always\s+true|[^,;.]*))"
+    r"|(?P<emptyany>\b(?:any|at\s+least)\s+(?:one\s+)?of\s+an\s+empty\s+list\s+of\s+conditions(?:[^.;]*?which\s+is\s+never\s+true|[^,;.]*))"
     r"|(?P<allof>\b(?:all\s+of\s+(?:these|the\s+following)(?:\s+conditions)?(?:\s+(?:are\s+met|hold|are\s+true|apply))?|(?:two|three|four|five|six|\d)\s+things(?:\s+(?:come\s+together|are\s+true|hold|all\s+hold|at\s+once|apply))?)\s*:)"
     r"|(?P<anyof>\b(?:any\s+(?:one\s+)?of\s+(?:these|the\s+following)(?:\s+conditions|\s+things)?(?:\s+(?:is\s+met|holds|is\s+true|applies))?|at\s+least\s+one\s+of\s+(?:these|the\s+following)(?:\s+conditions|\s+things)?(?:\s+(?:is\s+met|holds|is\s+true|applies))?|one\s+of\s+these\s+things(?:\s+(?:is\s+true|holds))?)\s*:)"
     r"|(?P<either>\beither\b)"
@@ -188,7 +188,7 @@ HAS_OP = re.compile(
     r"OR_MORE|OR_LESS|MISSING_OR_NULL|\bat\s+least\b|\bno\s+more\s+than\b|\bat\s+most\b|\b(?:more|less|fewer)\s+than\b"
     r"|\bis\b|\bwas\b|\bare\b|\bwere\b|\bequals?\b|\bcontains\b|\b(?:one|none)\s+of\b|\bit'?s\b|\bhas\b|\bhave\b"
     r"|\bmade\b|\bsent\b|\bswapped\b|\bfailed\b|\baged\b|\bpaid\b|\bconfirmed\b|PP\d+PP", re.I)
-CONT_RE = re.compile(r"^\s*(?:including|not\s+counting|excluding|counting|in\s+the\b|during\b|is\b|was\b|are\b|equals\b|which\b|this\s+one\b|PP\d+PP\s*$)", re.I)
+CONT_RE = re.compile(r"^\s*(?:including|not\s+counting|excluding|counting|in\s+the\b|during\b|is\b|was\b|are\b|equals\b|which\b|this\s+(?:one|event|payment|transfer|cash[\s-]*out|card\s+payment|bill\s+payment|transaction)\b|PP\d+PP\s*$)", re.I)
 
 
 def tokenize(s: str):
@@ -228,7 +228,7 @@ def tokenize(s: str):
     for t in out:
         if t[0] == "C" and len(merged) >= 2 and merged[-1][0] == "sep" and merged[-2][0] == "C":
             left, right = merged[-2][1], t[1]
-            if CONT_RE.match(right) or not HAS_OP.search(left):
+            if CONT_RE.match(right) or not HAS_OP.search(left) or not HAS_OP.search(right):
                 merged.pop()
                 merged[-1] = ("C", left + ", " + right)
                 continue
@@ -290,7 +290,12 @@ class Parser:
             self.take()
             n = val if kind == "allof" else None
             kids = [self.item()]
+            stop_at = "or" if kind == "allof" else "and"
             while self.peek()[0] in ("and", "or", "sep") and (n is None or len(kids) < n):
+                if n is None and self.peek()[0] == stop_at:
+                    break
+                if n is None and self.peek()[0] == "sep" and self.peek(1)[0] == stop_at:
+                    break
                 self.take()
                 if self.peek()[0] in ("and", "or", "sep"):
                     self.take()
