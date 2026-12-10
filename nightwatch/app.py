@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
+import urllib.request
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
@@ -18,7 +20,7 @@ from .validate import check_missing, check_invalid
 
 app = FastAPI(title="Night Watch")
 
-MAX_WAIT_S = 6.5  # hard cap so no request ever approaches the 8 s timeout
+BURST_CAP = 3.0  # max wait for a missing seq, well inside the 8 s timeout and the 4 s late-copy margin
 
 
 def jresp(status: int, body: dict) -> Response:
@@ -40,7 +42,7 @@ class Night:
         self.pending: dict[int, tuple[str, dict, asyncio.Future, float]] = {}
         self.next_expected = 1
         self.timer: asyncio.Task | None = None
-        self.gap_deadline = 0.0
+        self.head_since = 0.0  # when the current head gap became the head
 
     # --- all called with lock held -------------------------------------------
     def _handle(self, ev: dict) -> tuple[int, dict]:
@@ -71,6 +73,7 @@ class Night:
             status, body = 200, {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []}
         self.store[seq] = (c, status, body)
         self.next_expected = seq + 1
+        self.head_since = time.monotonic()
         return status, body
 
     def _drain(self):
@@ -82,6 +85,20 @@ class Night:
                 fut.set_result(res)
         self._arm_timer()
 
+    def _deadline(self) -> float:
+        """When to give up the missing seq(s) at the head of the buffer.
+
+        At least gap_timeout after the earliest blocked arrival; extended while the burst is
+        still streaming in (0.5 s after the latest arrival), but never past BURST_CAP after the
+        earliest one. Late copies come >= 4 s after a give-up, so this stays safely inside it.
+        """
+        gap = (self.sess.gap_ms if self.sess else 1500) / 1000.0
+        arrivals = [p[3] for p in self.pending.values()]
+        earliest, latest = min(arrivals), max(arrivals)
+        start = max(earliest, self.head_since)
+        # the oldest waiting request must still be answered well inside 8 s
+        return min(start + BURST_CAP, max(start + gap, latest + 0.5), earliest + 6.0)
+
     def _arm_timer(self):
         if not self.pending:
             if self.timer:
@@ -90,24 +107,44 @@ class Night:
             return
         if self.timer and not self.timer.done():
             return
-        gap = (self.sess.gap_ms if self.sess else 1500) / 1000.0
-        earliest = min(p[3] for p in self.pending.values())
-        now = time.monotonic()
-        deadline = min(max(earliest + gap, now + 0.0), earliest + MAX_WAIT_S)
-        # a newly exposed gap always gets the full timeout, bounded by the hard cap
-        deadline = min(max(deadline, now + gap), earliest + MAX_WAIT_S)
-        self.timer = asyncio.get_running_loop().create_task(self._expire(deadline))
+        self.timer = asyncio.get_running_loop().create_task(self._expire())
 
-    async def _expire(self, deadline: float):
-        await asyncio.sleep(max(0.0, deadline - time.monotonic()))
-        async with self.lock:
-            self.timer = None
-            if self.pending and self.next_expected not in self.pending:
-                self.next_expected = min(self.pending)  # give up the missing seqs below it
-            self._drain()
+    async def _expire(self):
+        while True:
+            async with self.lock:
+                if not self.pending:
+                    self.timer = None
+                    return
+                wait = self._deadline() - time.monotonic()
+                if wait <= 0:
+                    self.timer = None
+                    if self.next_expected not in self.pending:
+                        self.next_expected = min(self.pending)  # give up the missing seqs below it
+                    self.head_since = time.monotonic()
+                    self._drain()
+                    return
+            await asyncio.sleep(wait)
 
 
 nights: dict[str, Night] = {}
+
+
+@app.on_event("startup")
+async def keep_awake():
+    """On hosts that sleep when idle (Render free tier), ping our own public URL every 10 min."""
+    url = os.environ.get("KEEPALIVE_URL") or os.environ.get("RENDER_EXTERNAL_URL")
+    if not url:
+        return
+
+    async def loop():
+        while True:
+            await asyncio.sleep(600)
+            try:
+                await asyncio.to_thread(urllib.request.urlopen, url.rstrip("/") + "/health", None, 10)
+            except Exception as exc:
+                print(f"keep-alive ping failed: {exc!r}", flush=True)
+
+    asyncio.get_running_loop().create_task(loop())
 
 
 @app.get("/health")
