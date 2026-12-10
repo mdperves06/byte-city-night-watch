@@ -148,3 +148,33 @@ NESTED = [
 @pytest.mark.parametrize("text,when", NESTED)
 def test_nested(text, when):
     assert norm(compile_rule(text)["when"]) == norm(when)
+
+
+KEYS = [
+    ("If the customer made 2 or more outgoing payments (transfers, MFS cash-outs, card payments or bill payments) in the 10 minutes before this one, hold it as an account takeover, and keep checking the rest.",
+     L("f.out_count_10m", "gte", 2)),
+    ("If the same device had 3 or more failed logins in the 30 minutes before this one, decline it as an account takeover and keep checking the rest.",
+     L("f.dev_fail_30m", "gte", 3)),
+    ("If the customer failed to log in 3 or more times in the 30 minutes before this one, decline it as an account takeover and keep checking the rest.",
+     L("f.failed_logins_30m", "gte", 3)),
+    ("If the same device had 3 or more failed logins in the 20 minutes before this one, decline it as an account takeover and keep checking the rest.",
+     L("UNDEFINED", "gte", 3)),
+    ("If their card made 2 or more card payments in the 15 minutes before this one, hold it as card testing and keep checking the rest.",
+     L("f.card_txn_15m", "gte", 2)),
+    ("If the same account made 2 or more card payments in the 15 minutes before this one, hold it as card testing and keep checking the rest.",
+     L("UNDEFINED", "gte", 2)),
+    ("If the customer’s SIM was swapped 60 minutes ago or less, decline it as an account takeover, freeze the account, and don’t check any further rules.",
+     L("f.mins_since_sim_swap", "lte", 60)),
+    ("If the memo contains any of these, ignoring case: “gift”, “prize”, hold it as a social engineering scam and keep checking the rest.",
+     L("event.memo", "contains_any", ["gift", "prize"])),
+]
+
+
+@pytest.mark.parametrize("text,when", KEYS)
+def test_keys_and_typography(text, when):
+    assert norm(compile_rule(text)["when"]) == norm(when)
+
+
+def test_curly_stop_flag():
+    r = compile_rule("Decline it as mule activity when the amount is 5 or more. Don’t check any further rules.")
+    assert r["stop"] is True

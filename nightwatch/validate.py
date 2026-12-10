@@ -123,6 +123,8 @@ def check_invalid(ev: dict):
         return "INVALID_FIELD"
     if not valid_ts(ev["ts"]) or not valid_ts(ev["received_at"]):
         return "INVALID_FIELD"
+    if datetime.fromisoformat(ev["received_at"]) < datetime.fromisoformat(ev["ts"]):
+        return "INVALID_FIELD"  # received_at is never earlier than ts (§7.2)
     typ = ev["type"]
     if typ == "SESSION_START" and ev["seq"] != 1:
         return "INVALID_FIELD"

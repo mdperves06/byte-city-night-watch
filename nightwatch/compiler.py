@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 
 from .engine import FEATURES, OUT4
 
@@ -499,6 +500,20 @@ def detect_keys(s: str) -> set:
     return keys
 
 
+PRIMARY_RE = re.compile(
+    r"\b(?:same|this|that|their|his|her|the\s+customer'?s|this\s+customer'?s)\s+"
+    r"(payee(?:'s)?\s+account|receiving\s+account|payee|recipient|card|device|account|customer)\b", re.I)
+
+
+def primary_keys(s: str) -> set:
+    """The keys a clause names explicitly ("the same card", "this payee", "their device")."""
+    out = set()
+    for m in PRIMARY_RE.finditer(s):
+        w = m.group(1).lower()
+        out.add("payee" if w.startswith(("payee", "recipient", "receiving")) else w)
+    return out
+
+
 def identify_fact(s: str, leaf: Leaf):
     """Return (fact keyword, special leaf or None)."""
     low = s.lower()
@@ -553,8 +568,18 @@ def identify_fact(s: str, leaf: Leaf):
                  if sp["kind"] == kind and sp["types"] == frozenset(types) and sp["window"] == window
                  and sp["filt"] == filt]
         keys = detect_keys(re.sub(EV_RUN.pattern, " ", s, flags=re.I))
+        prims = primary_keys(s)
+
+        def key_ok(name):
+            k = FEATURES[name]["key"]
+            if not prims:
+                return True
+            # each customer owns exactly one account, so these two keys select the same events
+            return k in prims or (k in ("account", "customer") and bool(prims & {"account", "customer"}))
+
+        cands = [n for n in cands if key_ok(n)]
         if len(cands) > 1:
-            byk = [n for n in cands if FEATURES[n]["key"] in keys]
+            byk = [n for n in cands if FEATURES[n]["key"] in (prims or keys)]
             if byk:
                 cands = byk
         if len(cands) > 1:
@@ -563,11 +588,6 @@ def identify_fact(s: str, leaf: Leaf):
         if len(cands) == 1:
             name = cands[0]
             sp = FEATURES[name]
-            if keys and sp["key"] not in keys and not (sp["key"] == "account" and "customer" in keys and False):
-                # explicit key mismatch -> undefined
-                if not (sp["key"] == "payee" and "account" in keys) and not (sp["key"] == "account" and keys <= {"customer", "account"} and "account" in keys):
-                    if not (sp["key"] in ("card", "device") and sp["key"] in keys):
-                        return undefined("key"), None
             if sp["inc"] and explicit_neg:
                 return undefined("inc"), None
             return name, leaf.op_value(name, special_strip, None)
@@ -731,8 +751,16 @@ def identify_fact(s: str, leaf: Leaf):
 
 
 # =============================================================== public API
+def normalize_text(text: str) -> str:
+    text = unicodedata.normalize("NFC", text)
+    for a, b in (("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'), ("\u201d", '"'), ("\u2013", "-"),
+                 ("\u2014", "-"), ("\u00a0", " ")):
+        text = text.replace(a, b)
+    return text
+
+
 def compile_rule(text: str):
-    cond_text, then, stop = split_outcome(text)
+    cond_text, then, stop = split_outcome(normalize_text(text))
     mk = Masker()
     masked = premask(cond_text, mk)
     # strip leading filler like "the following holds:" without a group
